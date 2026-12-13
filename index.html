@@ -194,8 +194,7 @@
     <button class="btn" id="studyBtn">📚 My Study</button>
   </div>
   <div class="row"><label>Quality</label>
-    <button class="btn" data-q="low">🍃 Low (faster)</button>
-    <button class="btn" data-q="high">✨ High</button>
+    <button class="btn" data-q="low">🍃 Low (faster)</button>    <button class="btn" data-q="high">✨ High</button>
     <span class="muted" id="fpsTxt"></span>
   </div>
   <div id="places"></div>
@@ -2854,12 +2853,16 @@ const camBoxes=colliders.filter(c=>c.hw!==undefined&&c.hw>4&&c.top-terrainH(c.x,
 const clock=new THREE.Clock();let T=0,hudT=0,clockT=0,grassT=0;
 recolorSeason();setWeather('clear');weatherTimer=0;
 function frame(){
-  const dt=Math.min(clock.getDelta(),.05);T+=dt;
+  // Real time, so the world keeps its true speed on a slow laptop (no slow motion down to ~4 fps).
+  // Walking, doors, train and cats move in small steps of at most 0.05 s, so she can't slip through walls.
+  const dt=Math.min(clock.getDelta(),.25);T+=dt;
+  const steps=Math.ceil(dt/.05)||1,sdt=dt/steps;
   if(timeMode==='real')vt=Date.now();else if(timeMode==='flow')vt+=dt*1000;else if(timeMode==='fast')vt+=dt*1000*90;
   updateWeather(dt);const {h,d}=updateSky(dt);
   skyU.uTime.value=T;waterU.uTime.value=T;
-  if(inBld){updateTrain(dt);updateInside(dt,T,h);}
-  else if(!inRoom){if(!homeTransit(dt)&&!bTransit(dt))updatePlayer(dt);homeDoorTick(dt);bDoorTick(dt);updateTrain(dt);updateCamera(dt);updateCats(dt,h);}else{updateTrain(dt);updateRoom(dt,T,h);}
+  if(inBld){for(let s=0;s<steps;s++){updateTrain(sdt);updateInside(sdt,T,h);}}
+  else if(!inRoom){for(let s=0;s<steps;s++){if(!homeTransit(sdt)&&!bTransit(sdt))updatePlayer(sdt);homeDoorTick(sdt);bDoorTick(sdt);updateTrain(sdt);updateCats(sdt,h);}updateCamera(dt);}
+  else{for(let s=0;s<steps;s++){updateTrain(sdt);updateRoom(sdt,T,h);}}
   updateJay(dt);
   // rain / snow / particles near camera
   const cp=inRoom?player.pos:camera.position;
@@ -2927,29 +2930,30 @@ window.__st={camS,player,places,enterRoom,exitRoom,openSubject,renderer,grassChu
 warmUp();
 /* =========================================================
    Quality switch (Low / High), FPS counter, folding controls on small windows
-   Low = fewer pixels, smaller shadow map, no bloom, shorter grass distance.
+   High is the default and stays on: the game never lowers it by itself.
+   Low = fewer pixels, smaller shadow map, no bloom, shorter grass distance, no hair physics.
    ========================================================= */
 const QUALITY={
   high:{px:Math.min(devicePixelRatio,1.5),shadow:2048,bloom:true,grass:100},
   low: {px:Math.min(devicePixelRatio,1)*.8,shadow:1024,bloom:false,grass:62},
 };
 function setQuality(q,quiet){
-  const Q=QUALITY[q]||QUALITY.high;SAVE.settings.quality=q;persist();
+  if(!QUALITY[q])q='high';const Q=QUALITY[q];SAVE.settings.quality=q;persist();
   renderer.setPixelRatio(Q.px);renderer.setSize(innerWidth,innerHeight);composer.setPixelRatio(Q.px);composer.setSize(innerWidth,innerHeight);
   if(sun.shadow.mapSize.x!==Q.shadow){sun.shadow.mapSize.set(Q.shadow,Q.shadow);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}}
   bloom.enabled=Q.bloom;GRASS_DIST=Q.grass;updateGrassChunks();
   document.querySelectorAll('[data-q]').forEach(b=>b.classList.toggle('on',b.dataset.q===q));
   if(!quiet)toast(q==='low'?'🍃 Low quality: smoother on the laptop':'✨ High quality: prettiest view');
 }
-document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>setQuality(b.dataset.q));
-setQuality(SAVE.settings.quality||'high',true);
+document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{SAVE.settings.qualityPicked=true;setQuality(b.dataset.q);});
+// Only a Low you picked yourself is kept; a Low (or Medium) the old auto-switch chose goes back to High.
+setQuality(SAVE.settings.qualityPicked&&SAVE.settings.quality==='low'?'low':'high',true);
 
-// FPS counter (shown next to the Quality buttons), plus a gentle hint if High is too slow
-const fps={n:0,t:0,slow:0,hinted:false};
+// FPS counter (shown next to the Quality buttons), counted with the real clock
+const fps={n:0,t0:performance.now()};
 function qualityTick(dt){
-  fps.n++;fps.t+=dt;if(fps.t<1)return;
-  const v=Math.round(fps.n/fps.t);fps.n=0;fps.t=0;$('fpsTxt').textContent=v+' fps';
-  if(SAVE.settings.quality!=='low'&&v<26&&!document.hidden){if(++fps.slow>=8&&!fps.hinted){fps.hinted=true;toast('🐢 Feeling slow? Try ⚙️ Controls → Quality → 🍃 Low');}}else fps.slow=0;
+  fps.n++;const now=performance.now(),el=(now-fps.t0)/1000;if(el<1)return;
+  $('fpsTxt').textContent=Math.round(fps.n/el)+' fps';fps.n=0;fps.t0=now;
 }
 
 // Fold controls / help on small windows (you can still open them with their buttons)
